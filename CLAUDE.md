@@ -122,10 +122,10 @@ MAX_ZERO_DAY_FRACTION = 0.01       # drop clients where >1% of days have zero to
 TEST_ORIGINS = pd.date_range("2014-01-06", "2014-12-22", freq="W-MON")
 
 HORIZON = {"hourly": 168, "daily": 7, "weekly": 1}   # one week ahead at each level
-CONTEXT_LEN = {...}                # max history given to the model per level; set from TimesFM-3 docs
+CONTEXT_LEN = {"hourly": 15360, "daily": 15360, "weekly": 15360}  # TimesFM-3 maximum (D10); daily/weekly are shorter, so all history is used
 SEASONAL_PERIOD = {"hourly": 168, "daily": 7, "weekly": 1}  # for MASE's naive baseline
 
-DEBUG = False                      # if True: 2 clients, 2 origins, for fast testing
+DEBUG = os.environ.get("TRTIM_DEBUG", "0") == "1"  # TRTIM_DEBUG=1: 2 clients, 2 origins, outputs to outputs/<dataset>/debug/
 ```
 
 Pick `CONTEXT_LEN` based on the model's documented maximum context. The weekly series is short (~140 points before the test period) — just use all of it.
@@ -147,7 +147,7 @@ Pick `CONTEXT_LEN` based on the model's documented maximum context. The weekly s
 7. **Assert** coherence of the data: hourly sums equal daily values, and daily sums equal weekly values (within floating-point tolerance).
 8. Save `data/processed/<dataset>/{hourly,daily,weekly}.parquet` (index = time, columns = clients). Only `load_<dataset>_raw()` is dataset-specific; all later steps are generic (DECISIONS.md D7).
 
-**Preprocessing log:** use a small `record(step, why, **details)` helper that appends a dict to a list, and save it to `outputs/preprocessing_log.json`. Every step logs what it did, why (one sentence, report-ready), and how much it affected (rows/clients before and after, dropped client IDs, DST dates fixed, chosen clients, date ranges). Also write a human-readable `outputs/preprocessing_log.md` version.
+**Preprocessing log:** use a small `record(step, why, **details)` helper that appends a dict to a list, and save it to `outputs/<dataset>/preprocessing_log.json`. Every step logs what it did, why (one sentence, report-ready), and how much it affected (rows/clients before and after, dropped client IDs, DST dates fixed, chosen clients, date ranges). Also write a human-readable `outputs/<dataset>/preprocessing_log.md` version.
 
 ### 7.2 `forecast.py`
 For **each test origin (Monday)** and **each level**:
@@ -155,7 +155,7 @@ For **each test origin (Monday)** and **each level**:
 - Forecast `HORIZON[level]` steps with TimesFM-3. **Batch all clients together** in one call per (origin, level).
 - Record the actual values (`y_true`) for the forecast period from the processed tables.
 
-Save everything in **one long-format "working table"**, `outputs/forecasts.parquet`, with columns:
+Save everything in **one long-format "working table"**, `outputs/<dataset>/forecasts.parquet`, with columns:
 
 | column | meaning |
 |---|---|
@@ -170,7 +170,7 @@ Save everything in **one long-format "working table"**, `outputs/forecasts.parqu
 
 Requirements:
 - **Save progress after each origin** (or skip origins already in the file) so a crash or interrupted job doesn't lose work.
-- **Time** the total forecasting run and save it (e.g. `outputs/timing.json`).
+- **Time** the total forecasting run and save it (`outputs/<dataset>/timing.json`).
 - Respect `DEBUG` mode (2 clients, 2 origins).
 - The model is run **once** per (client, origin, level). Reconciliation never re-runs the model.
 
@@ -210,7 +210,7 @@ On synthetic random forecasts, check that:
 - **MASE**: MAE divided by the MAE of a seasonal naive forecast (predict the value from `SEASONAL_PERIOD[level]` steps earlier), where the naive MAE (the scale) is computed per client and level on data **before the first test origin**. Compute MASE per client then average.
 
 ### 7.6 `run_experiments.py`
-Loads `forecasts.parquet`, runs reconciliation, saves the extended working table, computes metrics, and writes to `outputs/tables/` (CSV + markdown):
+Loads `forecasts.parquet`, runs reconciliation, saves the extended working table, computes metrics, and writes to `outputs/<dataset>/tables/` (CSV + markdown):
 - **Table A — Accuracy:** rows = level (hourly/daily/weekly), columns = method (base, bu, ols, wls); one table for MAE, one for MASE.
 - **Table B — Incoherence (base only):** rows = hourly→daily, hourly→weekly, daily→weekly; columns = mean, median, max gap %. Also confirm gaps are ≈ 0 for all reconciled methods.
 - **Per-client table:** MAE per client × level × method (for the optional Experiment 3).
@@ -219,7 +219,7 @@ Loads `forecasts.parquet`, runs reconciliation, saves the extended working table
 
 ### 7.7 Notebooks
 - **`01_explore_data.ipynb`:** load the processed data; plot one client for one week and one month (show daily and weekly patterns); show which clients/dates had zeros and the DST fix before/after; summary stats of the selected clients.
-- **`02_results.ipynb`:** load outputs; display Tables A and B; plot a histogram of gap % (base); bar chart of MAE by method per level; overlay plot of one example week (actual vs base vs reconciled) at hourly and daily levels; per-client improvement scatter. Save figures to `outputs/figures/`.
+- **`02_results.ipynb`:** load outputs; display Tables A and B; plot a histogram of gap % (base); bar chart of MAE by method per level; overlay plot of one example week (actual vs base vs reconciled) at hourly and daily levels; per-client improvement scatter. Save figures to `outputs/<dataset>/figures/`.
 
 ---
 
@@ -233,3 +233,16 @@ Loads `forecasts.parquet`, runs reconciliation, saves the extended working table
 6. Write the notebooks and the README (setup, download instructions, run order, what each output file is).
 
 Pause and check with me after steps 1, 2 and 4. Keep the code simple — if something can be done in a clear 5-line function instead of a clever abstraction, do that.
+
+---
+
+## 9. Project status and working conventions
+
+**Status (2026-11-29):** steps 1–6 are done for UCI (316 clients × 51 origins, about 46 min on one RTX A5000). PR #1 (merged by a teammate) added two more datasets, **M_DENSE** (19 Madrid traffic sensors) and **ERCOT** (8 Texas load zones), each with 52 test origins in 2019, plus **Experiment 3** (`src/experiment3_patterns.py`) run on all three datasets (DECISIONS.md D11–D13). Pick a dataset with `TRTIM_DATASET=<name>` (default `uci_electricity`); the per-dataset settings are in `DATASET_SETTINGS` in `src/config.py`, and the settings block in section 6 shows the UCI values.
+
+**Conventions for Claude:**
+- **Ask before taking major decisions.** Propose, get approval, then log the decision in `DECISIONS.md` (next number after D13).
+- **Git:** remote `origin` = https://github.com/shourjoac/TR-Tim-Temporal-Reconciliation-for-Time-Series-Foundation-Models (private), branch `main`, pushed over HTTPS with `gh` auth. The repo's git identity is `shourjodev <131592449+shourjoac@users.noreply.github.com>`; don't change it. Commit at milestones; push only when asked.
+- **No Claude attribution:** never add `Co-Authored-By: Claude` or "Generated with Claude Code" lines to commits or PRs.
+- **Large files:** `outputs/<dataset>/forecasts.parquet` (about 159 MB for UCI) is git-ignored because it exceeds GitHub's 100 MB limit. Recreate it with `forecast.py` + `run_experiments.py`.
+- **Environment:** use the project venv, `.venv/bin/python` (see README). The GPUs are shared: `forecast.py` picks the GPU with the most free memory; don't occupy several GPUs.
