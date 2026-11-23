@@ -68,8 +68,5 @@ Newest decisions go at the bottom. Each entry says **what** was decided, **why**
 
 ---
 
-## Open items (to be decided/recorded)
-- `CONTEXT_LEN` per level, to be set from the TimesFM-3 docs (maximum context).
-- Which TimesFM-3 output we use as the point forecast (mean or median), to be confirmed from the docs.
-- Client chunk size for GPU batching, to be set after the DEBUG run.
-- Empirical findings from inspecting the raw file: decimal separator, timestamp convention, exact DST dates, number of clients dropped.
+## Open items
+- (none at the moment. Context length, point forecast, batch size and the raw-file findings are settled in D8–D10 and the findings section above.)
