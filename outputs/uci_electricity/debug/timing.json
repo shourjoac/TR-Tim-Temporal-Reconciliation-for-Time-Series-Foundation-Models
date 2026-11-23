@@ -12,5 +12,6 @@
     "daily": 15360,
     "weekly": 15360
   },
-  "forecast_seconds_total": 6.7
+  "forecast_seconds_total": 6.7,
+  "reconcile_seconds_total": 2.002
 }

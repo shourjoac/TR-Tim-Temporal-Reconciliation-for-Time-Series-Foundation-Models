@@ -48,6 +48,12 @@ Newest decisions go at the bottom. Each entry says **what** was decided, **why**
 - **Why:** The zero-day distribution is bimodal with an empty gap between 1% and 2%, so the threshold sits in a natural break and the result doesn't depend on the exact value. The 2014 zeros look like genuine closures (Christmas), which a real forecaster also faces, so excluding them would make the test unrealistically easy.
 - **Alternative:** Also require no zero days in 2014, which would leave 291 clients.
 
+## D10. TimesFM-3 settings: maximum context, median point forecast, benchmark flags
+- **Decision:** Hourly `CONTEXT_LEN = 15360` (the model's maximum, about 21 months of hours). Daily and weekly always use their full history (≤ 15,360). The point forecast is the **median** (0.5 quantile). Inference uses Google's zero-shot benchmark settings: `use_symmetric_averaging=True` and `make_positive=True` (forecasts clipped at 0 because the history is non-negative). The model is checkpoint `google/timesfm-3.0-pytorch`, run in univariate mode, with batch size 32.
+- **Why:** The maximum context gives the model as much history as it can use and is easy to justify. Timing on one origin with all 316 clients (one RTX A5000): 49 s at 15,360 vs 13 s at 4,096, so a full run takes about 45 min, which is affordable. On that single origin, MAE ÷ mean load was 0.081 at 15,360 vs about 0.09 at 1,024–4,096 (only a hint from one week, not evidence). The 15,360 limit comes from `_MAX_CONTEXT_LENGTH` in `timesfm3/torch/timesfm3_forecaster.py` and the README. The 16,384 figure in SKILL.md is for TimesFM 2.5.
+- **Note:** Because `make_positive` clips at 0 inside the model, base forecasts are never negative. Any negative values come only from reconciliation (OLS/WLS) and are counted, not clipped.
+- **Alternative:** A shorter context (e.g. 4,096), about 4× faster with no clear accuracy benefit.
+
 ---
 
 ## Raw-data findings (step 1 inspection, 2026-11-22)

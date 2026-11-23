@@ -198,7 +198,7 @@ def main() -> None:
     timing.setdefault("seconds_per_origin", {})
 
     todo = [origin for origin in origins if origin not in done_origins]
-    print(f"{len(done_origins)} origins already done, {len(todo)} to go")
+    print(f"{len(done_origins)} origins already done, {len(todo)} to go", flush=True)
     if not todo:
         return
 
@@ -226,7 +226,7 @@ def main() -> None:
             "forecast_seconds_total": round(sum(timing["seconds_per_origin"].values()), 1),
         })
         config.TIMING_FILE.write_text(json.dumps(timing, indent=2))
-        print(f"[{number}/{len(todo)}] origin {origin.date()}: {seconds:.1f}s")
+        print(f"[{number}/{len(todo)}] origin {origin.date()}: {seconds:.1f}s", flush=True)  # flush: show progress in log files
 
     print(f"Done. {len(done)} rows in {config.FORECASTS_FILE}; "
           f"forecasting took {timing['forecast_seconds_total']}s in total")
