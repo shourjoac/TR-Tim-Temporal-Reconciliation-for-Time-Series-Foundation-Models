@@ -38,6 +38,16 @@ Newest decisions go at the bottom. Each entry says **what** was decided, **why**
 - **Why:** The team plans to apply the same setup to other, similar time-series datasets. This way, adding a dataset means writing one loader function and changing one line of config.
 - **Alternative:** Dataset classes or a plugin registry. Rejected as more complex than the project needs.
 
+## D8. DST fix applied per client, using the rows that are actually affected
+- **Decision:** The affected rows are the ones stamped 01:00, 01:15, 01:30, 01:45 on the DST days (found empirically). **March:** among those rows, replace only values that are exactly 0 with linear interpolation from neighbouring readings; clients that weren't zeroed are left untouched. **October:** divide those rows by 2 for **all** clients, as the UCI documentation describes.
+- **Why:** In March, an exact zero is an unambiguous sign that a value is affected, so we can fix only the affected values without guessing. In October, telling whether a value is doubled would need a fuzzy threshold: about 20–30 mostly large clients show ratios of 1.2–1.6 against neighbouring hours. Halving all clients follows the documented behaviour. For a client that wasn't really doubled, the error is half of one hour on one day per year.
+- **Alternative:** Per-client ratio detection in October. Rejected as arbitrary and harder to explain.
+
+## D9. Zero-day threshold 1%; keep clients with a few zero days in 2014
+- **Decision:** `MAX_ZERO_DAY_FRACTION = 0.01`, applied to 2012–2014, gives **316 clients**. Clients with 1–2 zero days in 2014 are kept (25 clients, mostly zero on Christmas Day).
+- **Why:** The zero-day distribution is bimodal with an empty gap between 1% and 2%, so the threshold sits in a natural break and the result doesn't depend on the exact value. The 2014 zeros look like genuine closures (Christmas), which a real forecaster also faces, so excluding them would make the test unrealistically easy.
+- **Alternative:** Also require no zero days in 2014, which would leave 291 clients.
+
 ---
 
 ## Raw-data findings (step 1 inspection, 2026-11-22)

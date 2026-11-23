@@ -1,0 +1,13 @@
+# Exact versions used to produce the results (Python 3.10).
+# Install with:  uv pip install -r requirements.txt   (or: pip install -r requirements.txt)
+# torch is the CUDA build from PyPI; on a CPU-only machine it still works (slowly).
+timesfm[torch]==3.0.2
+torch==2.14.1
+numpy==2.2.6
+pandas==2.3.3
+pyarrow==25.0.1
+matplotlib==3.10.9
+pytest==9.2.0
+jupyter==1.1.1
+nbconvert==7.17.2
+ipykernel==7.3.0
