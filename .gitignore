@@ -2,7 +2,7 @@
 data/
 
 # Large / regenerated outputs (tables, logs and figures are small and kept in git)
-outputs/*/forecasts.parquet
+outputs/**/forecasts.parquet
 
 # Python environment and caches
 .venv/

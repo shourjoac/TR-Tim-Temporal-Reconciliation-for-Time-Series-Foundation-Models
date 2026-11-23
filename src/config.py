@@ -16,6 +16,7 @@ How to use:
 The reasons behind each choice are logged in DECISIONS.md (D1, D2, ...).
 """
 
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -40,9 +41,7 @@ PROCESSED_DIR = PROJECT_ROOT / "data" / "processed" / DATASET
 
 # Everything the experiments produce (working table, logs, tables, figures).
 OUTPUT_DIR = PROJECT_ROOT / "outputs" / DATASET
-TABLES_DIR = OUTPUT_DIR / "tables"
-FIGURES_DIR = OUTPUT_DIR / "figures"
-FORECASTS_FILE = OUTPUT_DIR / "forecasts.parquet"  # the long-format working table
+# (The working table, timing, tables and figures live in RESULTS_DIR, defined under Debugging.)
 
 # ---------------------------------------------------------------------------
 # Data selection (DECISIONS.md D3, D1, D9)
@@ -88,6 +87,10 @@ CONTEXT_LEN = {"hourly": 15360, "daily": 15360, "weekly": 15360}
 # 168 hours ago, 7 days ago, and 1 week ago.
 SEASONAL_PERIOD = {"hourly": HOURS_PER_WEEK, "daily": DAYS_PER_WEEK, "weekly": 1}
 
+# TimesFM-3 model and inference settings (see forecast.py and DECISIONS.md).
+MODEL_CHECKPOINT = "google/timesfm-3.0-pytorch"  # official TimesFM 3.0 weights on Hugging Face
+FORECAST_BATCH_SIZE = 32   # series per forward pass; lower it if the GPU runs out of memory
+
 # ---------------------------------------------------------------------------
 # Debugging
 # ---------------------------------------------------------------------------
@@ -95,6 +98,15 @@ SEASONAL_PERIOD = {"hourly": HOURS_PER_WEEK, "daily": DAYS_PER_WEEK, "weekly": 1
 # If True, forecast.py only uses the first 2 clients and the first 2 origins,
 # so the whole pipeline can be tested in a few minutes (even on CPU).
 # Preprocessing always keeps all clients; DEBUG only shrinks the forecasting run.
-DEBUG = False
+# Default False; switch on without editing this file with:  TRTIM_DEBUG=1 python src/forecast.py
+DEBUG = os.environ.get("TRTIM_DEBUG", "0") == "1"
 DEBUG_N_CLIENTS = 2
 DEBUG_N_ORIGINS = 2
+
+# Debug runs write to their own sub-folder, so a debug working table can never be
+# mistaken for (or resumed into) the full run.
+RESULTS_DIR = OUTPUT_DIR / "debug" if DEBUG else OUTPUT_DIR
+FORECASTS_FILE = RESULTS_DIR / "forecasts.parquet"  # the long-format working table
+TIMING_FILE = RESULTS_DIR / "timing.json"           # how long forecasting / reconciliation took
+TABLES_DIR = RESULTS_DIR / "tables"
+FIGURES_DIR = RESULTS_DIR / "figures"
