@@ -106,7 +106,7 @@ def main() -> None:
 
     # --- 3a. Table A: accuracy ----------------------------------------------
     save_table(mae_table(forecasts), "table_a_mae",
-               "Table A1 - MAE (kWh) by level and method (lower is better)", digits=2)
+               f"Table A1 - MAE ({config.UNIT}) by level and method (lower is better)", digits=2)
 
     tables = load_processed_tables()
     scale = seasonal_naive_scale(tables, config.TEST_ORIGINS[0])

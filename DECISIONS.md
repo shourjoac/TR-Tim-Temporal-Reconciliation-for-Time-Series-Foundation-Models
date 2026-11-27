@@ -54,6 +54,30 @@ Newest decisions go at the bottom. Each entry says **what** was decided, **why**
 - **Note:** Because `make_positive` clips at 0 inside the model, base forecasts are never negative. Any negative values come only from reconciliation (OLS/WLS) and are counted, not clipped.
 - **Alternative:** A shorter context (e.g. 4,096), about 4× faster with no clear accuracy benefit.
 
+## D11. Extra datasets must be held out from TimesFM-3's pretraining data
+- **Decision:** Besides UCI we use **M_DENSE** (Madrid traffic) and **ERCOT** (Texas load). We do **not** use Australian Electricity Demand, London Smart Meters or Melbourne Pedestrian Counts.
+- **Why:** The TimesFM-3 model card (`google/timesfm-3.0-pytorch`) says the model was pretrained on "GiftEvalPretrain excluding the datasets that overlap with fev-bench", Wikipedia page views, Google Trends and synthetic data. The three rejected datasets are folders in GiftEvalPretrain, so forecasts on them would not be zero-shot. UCI and M_DENSE are in the GIFT-Eval **test** set, and M_DENSE and ERCOT are in **fev-bench**, so all three are held out.
+- **Caveat:** This was checked against the model card and the folder names of the Hugging Face datasets (2026-11-24). We did not find a TimesFM-3 paper with a full dataset list.
+- **Also rejected:** GIFT-Eval `solar` (only one year, so the model can never see a full year of history), `SZ_TAXI`/`LOOP_SEATTLE` (speeds, which cannot be summed), `ett`/`jena_weather` (levels such as temperature), `bitbrains`/`bizitobs` (a month or less).
+
+## D12. M_DENSE: 1 year of history + 52 test weeks; drop 11 sensors with filled-in outages
+- **Data:** `autogluon/fev_datasets`, config `M_DENSE/1H`: 30 Madrid traffic sensors, hourly, 2018-01-01 to 2019-12-31, start-stamped, no missing or negative values, no DST problem. Each value is a traffic intensity in vehicles per hour (mean of the 15-minute readings), so hourly values sum to vehicle counts.
+- **Set-up:** `DATA_START = 2018-01-01` (a Monday), test origins = 52 Mondays from 2018-12-31 to 2019-12-23. The first origin has 52 weeks of history; UCI has 104.
+- **Why not UCI's 2:1 split:** The model is not trained, so the split ratio does not matter. What matters is (a) at least one full year of history, so the model has seen every season once, and (b) a test year that covers every season, as for UCI. With two years of data, 1 + 1 is the only split that gives both.
+- **Sensor filter:** Sensors that repeat the same **non-zero** value for 24 hours or more (`MAX_FLAT_RUN_HOURS`) are dropped. This removes 11 of 30 sensors (0, 1, 3, 22-29) and leaves **19**, whose longest such run is 4 hours.
+- **Why:** These stretches are outages filled in with the last reading. Seven sensors freeze together for 265 hours (11 days) from 2019-07-28, at daytime values such as 1,800 vehicles/hour, and four more freeze for up to 77 hours in the last test week. In the test year the "actual" values of those weeks are not measurements.
+- **Limitation:** The dropped sensors include the seven busiest ones (mean about 1,075 vehicles/hour for the dropped group vs 268 for the kept group), so results describe small and medium roads.
+- **Not applied to UCI:** In UCI, repeated values are mostly zeros (closed at night or on holidays) or the minimum load of a few very small clients (e.g. MT_003), and clients do not freeze together. Applying the non-zero rule to UCI would drop 3 clients; we keep the published UCI results unchanged.
+- **Left as is:** 83 zero hours (0.025%, mostly 1-4 am), 8 isolated hourly spikes, and low traffic on Spanish public holidays and in August.
+
+## D13. ERCOT: 2 years of history + 52 test weeks in 2019; three small fixes
+- **Data:** `autogluon/fev_datasets`, config `ercot/1H`: hourly load of the 8 ERCOT weather zones, 2004-01-01 to 2021-08-31. Values are average MW over the hour, which equals MWh for that hour.
+- **Set-up:** `DATA_START = 2017-01-01` (a Sunday, like UCI's 2012-01-01), `DATA_END = 2019-12-31`, test origins = 52 Mondays from 2018-12-31 to 2019-12-23. This mirrors UCI (2 years history + 1 test year) and uses the same test year as M_DENSE. 2019 avoids COVID (2020) and the February 2021 winter storm.
+- **Fix 1, time stamps:** The file stamps each value with the END of its hour (first row 01:00). We move the stamps back one hour to the start, our convention everywhere.
+- **Fix 2, spring DST:** The hour that does not exist when the clocks jump forward is empty in the file (one per year; 2017-03-12, 2018-03-11, 2019-03-10, 02:00 start-stamped). We fill it by linear interpolation: 24 values. The autumn DST hour is a single normal value and needs no fix.
+- **Fix 3, one bad hour:** At 2018-05-15 13:00 (raw stamp) SOUTH_C reads 14,167 MW while its neighbours are about 7,900-8,900 and the other seven zones dip; the total over zones stays smooth, so the load was misallocated between zones. We replace that hour in all 8 zones by interpolation (`ERCOT_BAD_HOURS`). It lies in the history, not in the test year.
+- **Limitations:** Only 8 series, so averages depend on single zones. FAR_WEST grows by about 43% from 2017 to 2019 (oil-field load), so its forecasts may run low.
+
 ---
 
 ## Raw-data findings (step 1 inspection, 2026-11-22)

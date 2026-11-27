@@ -57,6 +57,21 @@ Result: `data/raw/LD2011_2014.txt` (about 711 MB). What we verified about the fi
 - DST days: March 2012-03-25, 2013-03-31, 2014-03-30 (zeros) and October 2012-10-28, 2013-10-27, 2014-10-26 (doubled),
   affecting the rows stamped 01:00–01:45.
 
+### Two more datasets (optional): M_DENSE and ERCOT
+
+Both come from the Hugging Face collection [`autogluon/fev_datasets`](https://huggingface.co/datasets/autogluon/fev_datasets)
+and are held out from TimesFM-3's pretraining data (DECISIONS.md D11).
+
+```bash
+mkdir -p data/raw/m_dense data/raw/ercot
+HF=https://huggingface.co/datasets/autogluon/fev_datasets/resolve/main
+curl -L -o data/raw/m_dense/M_DENSE_1H.parquet "$HF/M_DENSE/1H/train-00000-of-00001.parquet"   # 2 MB
+curl -L -o data/raw/ercot/ercot_1H.parquet     "$HF/ercot/1H/train-00000-of-00001.parquet"     # 13 MB
+```
+
+- **M_DENSE:** traffic intensity (vehicles per hour) of 30 sensors in Madrid, hourly, 2018-2019.
+- **ERCOT:** load (MW) of the 8 Texas weather zones, hourly, 2004-2021; we use 2017-2019.
+
 ## 3. Run everything, in order
 
 All commands run from the project root. All settings are in `src/config.py`.
@@ -71,6 +86,10 @@ All commands run from the project root. All settings are in `src/config.py`.
 | 6 | open `notebooks/01_explore_data.ipynb`, `notebooks/02_results.ipynb` | – | data exploration; results tables and figures |
 
 Notes:
+- **Other datasets:** every command above works on UCI by default. Put `TRTIM_DATASET=m_dense` or `TRTIM_DATASET=ercot`
+  in front to run it on another dataset, e.g. `TRTIM_DATASET=m_dense .venv/bin/python src/preprocess.py`.
+  Each dataset reads and writes its own folders (`data/processed/<DATASET>/`, `outputs/<DATASET>/`).
+  For M_DENSE and ERCOT only preprocessing has been run so far; the forecasts have not.
 - **GPU choice:** `forecast.py` uses the GPU with the most free memory (it needs about 3 GB). To force one: `CUDA_VISIBLE_DEVICES=3 .venv/bin/python src/forecast.py`. Without a GPU it runs on CPU (much slower for the full run).
 - **Long runs:** use `nohup .venv/bin/python src/forecast.py > outputs/uci_electricity/forecast_run.log 2>&1 &`. Progress is saved after every origin. If the run stops, just start it again and it skips the origins that are already done.
 - **Debug mode** is switched on with the environment variable `TRTIM_DEBUG=1` (works for `forecast.py`, `run_experiments.py` and `02_results.ipynb`).
@@ -93,6 +112,16 @@ Notes:
 | Reconciliation | bottom-up, OLS, structural WLS (weights = hours covered: 1 / 24 / 168) | Athanasopoulos et al. (2017) |
 | Metrics | gap % (forecasts only), MAE (kWh), MASE (scale = seasonal-naive "same time last week" MAE on 2012–2013) | D4 |
 
+### The three datasets
+
+| Dataset (`TRTIM_DATASET`) | Series | History before the first origin | Test origins | Dataset-specific cleaning |
+|---|---|---|---|---|
+| `uci_electricity` (default) | 316 clients | 2012-2013 (2 years) | 51 Mondays of 2014 | DST fixes, kW to kWh, zero-day filter (D3, D8, D9) |
+| `m_dense` | 19 sensors (11 of 30 dropped) | 2018 (1 year) | 52 Mondays, 2018-12-31 to 2019-12-23 | drop sensors with filled-in outages (D12) |
+| `ercot` | 8 weather zones | 2017-2018 (2 years) | 52 Mondays, 2018-12-31 to 2019-12-23 | end-stamps to start-stamps, spring DST hour, one bad hour (D13) |
+
+All other settings (horizons, model, reconciliation methods, metrics) are the same for every dataset.
+
 ## 5. Repository layout and output files
 
 ```
@@ -108,7 +137,7 @@ tr-tim/
 ├── tests/test_reconcile.py
 ├── notebooks/01_explore_data.ipynb, 02_results.ipynb
 ├── data/                   (git-ignored)
-│   ├── raw/LD2011_2014.txt
+│   ├── raw/LD2011_2014.txt, raw/m_dense/M_DENSE_1H.parquet, raw/ercot/ercot_1H.parquet
 │   └── processed/uci_electricity/{hourly,daily,weekly}.parquet   index = period start, columns = clients, kWh
 └── outputs/uci_electricity/
     ├── preprocessing_log.json / .md   every cleaning step: what, why and how much it changed
@@ -142,8 +171,10 @@ tr-tim/
 
 ## 6. Adding another dataset
 
-Write a `load_<name>_raw()` function in `src/preprocess.py` that returns a table with a 15-minute (or finer) time index,
-one column per series and values in a unit that can be summed (e.g. kWh). Then set `DATASET` in `src/config.py`. Every later step is generic,
+Write a `load_<name>_raw()` function in `src/preprocess.py` that returns an **hourly** table (index = start of each hour,
+one column per series, values in a unit that can be summed, e.g. kWh), add a branch for it in `load_hourly()`, and add an entry
+with its file, date range and test origins to `DATASET_SETTINGS` in `src/config.py`. Then run with `TRTIM_DATASET=<name>`.
+`load_m_dense_raw()` and `load_ercot_raw()` are short examples. Every later step is generic,
 and outputs go to `data/processed/<DATASET>/` and `outputs/<DATASET>/` (DECISIONS.md D7).
 
 ## References
