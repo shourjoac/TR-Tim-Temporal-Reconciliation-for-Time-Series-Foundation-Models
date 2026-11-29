@@ -78,6 +78,17 @@ Newest decisions go at the bottom. Each entry says **what** was decided, **why**
 - **Fix 3, one bad hour:** At 2018-05-15 13:00 (raw stamp) SOUTH_C reads 14,167 MW while its neighbours are about 7,900-8,900 and the other seven zones dip; the total over zones stays smooth, so the load was misallocated between zones. We replace that hour in all 8 zones by interpolation (`ERCOT_BAD_HOURS`). It lies in the history, not in the test year.
 - **Limitations:** Only 8 series, so averages depend on single zones. FAR_WEST grows by about 43% from 2017 to 2019 (oil-field load), so its forecasts may run low.
 
+## D14. Experiment 3: how "when does reconciliation help?" is measured
+- **Decision:** `src/experiment3_patterns.py` uses only saved outputs (no model runs), with WLS as the method of interest, at two levels of detail:
+  - **Per series:** features measured on the history **before the first test origin**, so they are known in advance (size, week-to-week and same-hour-last-week noise, regularity of the weekly shape, trend, seasonal swing, share of dip weeks). These are related to the gain % = (1 − MASE_wls / MASE_base) × 100 with **Spearman rank correlations**, so a few extreme series cannot dominate.
+  - **Per series and week (weekly level):** the errors of the direct weekly forecast and of the sum of the 168 hourly forecasts, in % of the actual week, and their gap. Weeks are grouped by gap quartile, by whether the two errors have the same or opposite sign, by which forecast was closer, and by how unusual the week was.
+  - **"Unusual week":** the week's total vs the mean of the 4 weeks before it, binned at ±3% and ±10%. This is done both for the **last** week before the origin (known when forecasting) and for the **target** week (only known afterwards, e.g. holidays).
+- **Why:** The per-series features answer "can we tell in advance which series benefit?". The per-week groupings show the mechanism, e.g. WLS helps when the hourly sum is the better weekly forecast and the two base forecasts disagree.
+- **Caveats:**
+  - ERCOT has only 8 series, so its rank correlations are not meaningful. Its `dip_weeks` row is `nan` because no ERCOT zone has a dip week.
+  - M_DENSE has one year of history, so its `trend` feature compares the two halves of 2018 and mostly measures seasonality, not growth.
+  - The UCI part of the committed Experiment 3 outputs comes from a separate UCI forecast run, not the one behind the UCI Tables A/B. TimesFM-3 on GPU is not bit-for-bit repeatable, so the numbers differ by about 0.1%.
+
 ---
 
 ## Raw-data findings (step 1 inspection, 2026-11-22)

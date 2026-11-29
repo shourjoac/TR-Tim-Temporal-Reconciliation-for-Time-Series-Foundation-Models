@@ -58,7 +58,7 @@ def load_processed_tables() -> dict[str, pd.DataFrame]:
     Load the cleaned hourly, daily and weekly tables written by preprocess.py.
 
     Returns:
-        Dict level -> DataFrame (index = start of each period, columns = clients, values = kWh).
+        Dict level -> DataFrame (index = start of each period, columns = clients, values in config.UNIT, e.g. kWh).
     """
     return {level: pd.read_parquet(config.PROCESSED_DIR / f"{level}.parquet") for level in config.HORIZON}
 

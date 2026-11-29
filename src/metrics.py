@@ -7,7 +7,7 @@ Metrics:
                hourly -> weekly: |sum of 168 hourly forecasts - weekly forecast| / weekly forecast x 100
                daily  -> weekly: |sum of 7 daily forecasts  - weekly forecast| / weekly forecast x 100
              Coherent (reconciled) forecasts have a gap of 0.
-    MAE    - mean absolute error |y_hat - y_true| in kWh, per level and method.
+    MAE    - mean absolute error |y_hat - y_true| in the dataset's unit (config.UNIT, e.g. kWh), per level and method.
     MASE   - MAE divided by the MAE of a "same time last week" (seasonal naive) forecast
              on the training data. MASE < 1 means better than that simple baseline. Because it
              is scale-free, clients of very different sizes can be averaged fairly.
@@ -127,7 +127,7 @@ def mae_per_client(forecasts: pd.DataFrame) -> pd.DataFrame:
 
 def mae_table(forecasts: pd.DataFrame) -> pd.DataFrame:
     """
-    Table A (MAE): mean absolute error per level (rows) and method (columns), in kWh.
+    Table A (MAE): mean absolute error per level (rows) and method (columns), in the dataset's unit (config.UNIT).
 
     Every forecast counts equally, so large clients dominate the MAE; use MASE
     for a size-independent comparison.
@@ -157,7 +157,7 @@ def seasonal_naive_scale(tables: dict[str, pd.DataFrame], first_origin: pd.Times
         first_origin: the first test origin; data from here on is excluded.
 
     Returns:
-        DataFrame, index = client, columns = level, values = naive MAE (kWh).
+        DataFrame, index = client, columns = level, values = naive MAE (config.UNIT).
     """
     scales = {}
     for level, table in tables.items():

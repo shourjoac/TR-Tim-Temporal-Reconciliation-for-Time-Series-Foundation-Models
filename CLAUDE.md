@@ -238,10 +238,10 @@ Pause and check with me after steps 1, 2 and 4. Keep the code simple — if some
 
 ## 9. Project status and working conventions
 
-**Status (2026-11-29):** steps 1–6 are done for UCI (316 clients × 51 origins, about 46 min on one RTX A5000). PR #1 (merged by a teammate) added two more datasets, **M_DENSE** (19 Madrid traffic sensors) and **ERCOT** (8 Texas load zones), each with 52 test origins in 2019, plus **Experiment 3** (`src/experiment3_patterns.py`) run on all three datasets (DECISIONS.md D11–D13). Pick a dataset with `TRTIM_DATASET=<name>` (default `uci_electricity`); the per-dataset settings are in `DATASET_SETTINGS` in `src/config.py`, and the settings block in section 6 shows the UCI values.
+**Status (2026-11-29):** steps 1–6 are done for UCI (316 clients × 51 origins, about 46 min on one RTX A5000). PR #1 (merged by a teammate) added two more datasets, **M_DENSE** (19 Madrid traffic sensors) and **ERCOT** (8 Texas load zones), each with 52 test origins in 2019, plus **Experiment 3** (`src/experiment3_patterns.py`) run on all three datasets (DECISIONS.md D11–D14). Pick a dataset with `TRTIM_DATASET=<name>` (default `uci_electricity`); the per-dataset settings are in `DATASET_SETTINGS` in `src/config.py`, and the settings block in section 6 shows the UCI values.
 
 **Conventions for Claude:**
-- **Ask before taking major decisions.** Propose, get approval, then log the decision in `DECISIONS.md` (next number after D13).
+- **Ask before taking major decisions.** Propose, get approval, then log the decision in `DECISIONS.md` (next number after D14).
 - **Git:** remote `origin` = https://github.com/shourjoac/TR-Tim-Temporal-Reconciliation-for-Time-Series-Foundation-Models (private), branch `main`, pushed over HTTPS with `gh` auth. The repo's git identity is `shourjodev <131592449+shourjoac@users.noreply.github.com>`; don't change it. Commit at milestones; push only when asked.
 - **No Claude attribution:** never add `Co-Authored-By: Claude` or "Generated with Claude Code" lines to commits or PRs.
 - **Large files:** `outputs/<dataset>/forecasts.parquet` (about 159 MB for UCI) is git-ignored because it exceeds GitHub's 100 MB limit. Recreate it with `forecast.py` + `run_experiments.py`.

@@ -84,12 +84,13 @@ All commands run from the project root. All settings are in `src/config.py`.
 | 4 | `.venv/bin/python src/forecast.py` | **~45 min on one A5000** | TimesFM-3 base forecasts: 316 clients × 51 origins × 3 levels |
 | 5 | `.venv/bin/python src/run_experiments.py` | ~1 min, CPU | reconciliation + all metrics and tables |
 | 6 | open `notebooks/01_explore_data.ipynb`, `notebooks/02_results.ipynb` | – | data exploration; results tables and figures |
+| 7 | `.venv/bin/python src/experiment3_patterns.py` | ~1 min, CPU | Experiment 3: when reconciliation helps, for every dataset whose `forecasts.parquet` exists (writes `outputs/experiment3/`, D14) |
 
 Notes:
 - **Other datasets:** every command above works on UCI by default. Put `TRTIM_DATASET=m_dense` or `TRTIM_DATASET=ercot`
   in front to run it on another dataset, e.g. `TRTIM_DATASET=m_dense .venv/bin/python src/preprocess.py`.
   Each dataset reads and writes its own folders (`data/processed/<DATASET>/`, `outputs/<DATASET>/`).
-  For M_DENSE and ERCOT only preprocessing has been run so far; the forecasts have not.
+  M_DENSE and ERCOT have been run in full (19 sensors and 8 zones, 52 origins each); their forecasting takes only a few minutes.
 - **GPU choice:** `forecast.py` uses the GPU with the most free memory (it needs about 3 GB). To force one: `CUDA_VISIBLE_DEVICES=3 .venv/bin/python src/forecast.py`. Without a GPU it runs on CPU (much slower for the full run).
 - **Long runs:** use `nohup .venv/bin/python src/forecast.py > outputs/uci_electricity/forecast_run.log 2>&1 &`. Progress is saved after every origin. If the run stops, just start it again and it skips the origins that are already done.
 - **Debug mode** is switched on with the environment variable `TRTIM_DEBUG=1` (works for `forecast.py`, `run_experiments.py` and `02_results.ipynb`).
