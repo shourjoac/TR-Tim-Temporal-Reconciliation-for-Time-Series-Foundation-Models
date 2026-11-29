@@ -1,23 +1,30 @@
 """
-preprocess.py - Turn the raw UCI electricity file into clean hourly, daily and
-weekly tables, and log every cleaning step.
+preprocess.py - Turn a raw dataset file into clean hourly, daily and weekly
+tables, and log every cleaning step.
 
-What it does (in order):
+What it does for the UCI electricity data (in order):
     1. Load the raw 15-minute file (kW).
     2. Keep only DATA_START..DATA_END.
     3. Fix the daylight-saving-time (DST) days.
-    4. Convert kW to kWh (divide by 4).
+    4. Convert kW to kWh (divide by 4) and sum the quarter-hours into hours.
     5. Drop clients with too many zero days (and optionally sample N_CLIENTS).
-    6. Sum the data up to hourly, daily and weekly totals.
+    6. Sum the hours up to daily and weekly totals.
     7. Check that the three tables add up exactly (coherence).
     8. Save the tables and the preprocessing log.
 
-Only load_uci_raw() and the DST helpers know anything about the UCI file
-format; every later step works on any table with a time index and one column
-per series in a unit that can be summed (DECISIONS.md D7).
+M_DENSE (Madrid traffic) and ERCOT (Texas load) are already hourly, so their
+loaders replace steps 1-4 with their own cleaning (see load_m_dense_raw and
+load_ercot_raw); steps 5-8 are the same for every dataset.
 
-Reads:
-    data/raw/LD2011_2014.txt
+Only the load_<dataset>_raw() functions know anything about a file format.
+Each returns an HOURLY table (index = start of the hour, one column per
+series, in a unit that can be summed); every later step is generic
+(DECISIONS.md D7).
+
+Reads (the one that matches config.DATASET):
+    data/raw/LD2011_2014.txt              (uci_electricity)
+    data/raw/m_dense/M_DENSE_1H.parquet   (m_dense)
+    data/raw/ercot/ercot_1H.parquet       (ercot)
 Writes:
     data/processed/<DATASET>/hourly.parquet, daily.parquet, weekly.parquet
         (index = start of the period, columns = client IDs, values = kWh)
@@ -25,7 +32,9 @@ Writes:
     outputs/<DATASET>/preprocessing_log.md     (human-readable log)
 
 How to run (from the project root, takes about a minute):
-    .venv/bin/python src/preprocess.py
+    .venv/bin/python src/preprocess.py                          # UCI (the default)
+    TRTIM_DATASET=m_dense .venv/bin/python src/preprocess.py
+    TRTIM_DATASET=ercot   .venv/bin/python src/preprocess.py
 """
 
 import json
@@ -389,6 +398,235 @@ def load_uci_raw(path, start: str, end: str) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
+# Loaders for datasets that are already hourly (M_DENSE, ERCOT)
+# ---------------------------------------------------------------------------
+
+def read_fev_parquet(path) -> pd.DataFrame:
+    """
+    Read a dataset file from the Hugging Face collection autogluon/fev_datasets.
+
+    Those files store ONE ROW PER SERIES, with three columns: `id` (series
+    name), `timestamp` (list of times) and `target` (list of values). We turn
+    that into our usual wide table: one row per time, one column per series.
+
+    Args:
+        path: path to the .parquet file.
+
+    Returns:
+        DataFrame with a DatetimeIndex and one float column per series
+        (NaN where a series has no value at that time).
+    """
+    stored = pd.read_parquet(path)
+    columns = {
+        str(row.id): pd.Series(np.asarray(row.target, dtype=float), index=pd.DatetimeIndex(row.timestamp))
+        for row in stored.itertuples()
+    }
+    table = pd.DataFrame(columns)
+    table.index.name = "timestamp"
+    return table
+
+
+def longest_nonzero_flat_run(series: pd.Series) -> int:
+    """
+    Length of the longest stretch in which a series repeats the same NON-ZERO value.
+
+    Used to find sensors whose outages were filled in with the last reading:
+    real traffic changes every hour, so e.g. 265 identical hours in a row
+    cannot be measurements. Runs of zeros are ignored, because zero traffic
+    at night is plausible.
+
+    Args:
+        series: one series of values.
+
+    Returns:
+        Number of consecutive identical non-zero values in the longest such run (0 if none).
+
+    Example:
+        >>> longest_nonzero_flat_run(pd.Series([5, 7, 7, 7, 0, 0, 0, 0, 3]))
+        3
+    """
+    # A new run starts wherever the value differs from the previous one;
+    # cumsum() then gives every run its own number.
+    run_id = (series != series.shift()).cumsum()
+    run_lengths = series[series != 0].groupby(run_id).size()
+    return int(run_lengths.max()) if len(run_lengths) else 0
+
+
+def load_m_dense_raw(path, start: str, end: str) -> pd.DataFrame:
+    """
+    Load the M_DENSE (Madrid traffic) file and return clean hourly vehicle counts.
+
+    The file is already hourly, start-stamped, with no missing values and no
+    DST problem, so the only cleaning is to drop sensors with filled-in outages
+    (DECISIONS.md D12).
+
+    Unit: each value is a traffic intensity in vehicles per hour (the mean of
+    the 15-minute readings in that hour). Over one hour that equals the number
+    of vehicles, so hourly values can be summed into daily and weekly counts.
+
+    Args:
+        path: path to M_DENSE_1H.parquet.
+        start, end: first and last day to keep ("YYYY-MM-DD", inclusive).
+
+    Returns:
+        DataFrame, start-stamped hourly DatetimeIndex, one column per sensor, vehicles.
+    """
+    raw = read_fev_parquet(path)
+    record(
+        "load_raw",
+        "The raw file holds hourly traffic intensity (vehicles per hour) for 30 sensors in Madrid; we verified its format before use.",
+        file=str(path.name),
+        rows=len(raw),
+        sensors=raw.shape[1],
+        first_timestamp=str(raw.index[0]),
+        last_timestamp=str(raw.index[-1]),
+        timestamp_convention="start of each hour",
+        all_steps_one_hour=bool((raw.index[1:] - raw.index[:-1] == pd.Timedelta(hours=1)).all()),
+        any_missing_values=bool(raw.isna().any().any()),
+        any_negative_values=bool((raw < 0).any().any()),
+    )
+
+    rows_before = len(raw)
+    # Start-stamped hours: day `end` finishes with the row stamped end 23:00.
+    hourly = raw.loc[start: pd.Timestamp(end) + pd.Timedelta(hours=config.HOURS_PER_DAY - 1)]
+    record(
+        "filter_dates",
+        "The whole file is used: 2018 is the history and 2019 the test year.",
+        start=start,
+        end=end,
+        rows_before=rows_before,
+        rows_after=len(hourly),
+    )
+
+    flat_runs = hourly.apply(longest_nonzero_flat_run)
+    dropped = sorted(flat_runs[flat_runs >= config.MAX_FLAT_RUN_HOURS].index, key=int)
+    kept = hourly.drop(columns=dropped)
+    record(
+        "drop_flat_sensors",
+        "Sensors that repeat the same non-zero value for 24 hours or more are dropped: real traffic changes every hour, so these stretches are outages filled in with the last reading, not measurements.",
+        max_flat_run_hours=config.MAX_FLAT_RUN_HOURS,
+        sensors_before=hourly.shape[1],
+        sensors_after=kept.shape[1],
+        dropped_sensors=dropped,
+        longest_flat_run_of_dropped_sensors={sensor: int(flat_runs[sensor]) for sensor in dropped},
+        longest_flat_run_among_kept_sensors=int(flat_runs.drop(dropped).max()),
+        mean_vehicles_per_hour_dropped=round(float(hourly[dropped].mean().mean()), 1),
+        mean_vehicles_per_hour_kept=round(float(kept.mean().mean()), 1),
+    )
+    return kept
+
+
+def load_ercot_raw(path, start: str, end: str) -> pd.DataFrame:
+    """
+    Load the ERCOT (Texas) load file and return clean hourly energy per weather zone.
+
+    Cleaning steps (DECISIONS.md D13):
+        1. The file stamps each value with the END of its hour (the first row
+           is 01:00), so we move every stamp back one hour to the START.
+        2. Keep only start..end.
+        3. Known bad hours (config.ERCOT_BAD_HOURS) are blanked in every zone.
+        4. Blank hours are filled by linear interpolation. Apart from step 3
+           these are the spring DST hours: when the clocks jump forward, one
+           hour per year does not exist and the file leaves it empty.
+           (The autumn DST hour is already a normal single value in the file.)
+
+    Unit: values are the average load in MW over the hour, which is the same
+    number as the energy in MWh for that hour, so hours can be summed.
+
+    Args:
+        path: path to ercot_1H.parquet.
+        start, end: first and last day to keep ("YYYY-MM-DD", inclusive).
+
+    Returns:
+        DataFrame, start-stamped hourly DatetimeIndex, one column per zone, MWh.
+    """
+    raw = read_fev_parquet(path)
+    record(
+        "load_raw",
+        "The raw file holds hourly average load (MW) for the 8 ERCOT weather zones; we verified its format before use.",
+        file=str(path.name),
+        rows=len(raw),
+        zones=list(raw.columns),
+        first_timestamp=str(raw.index[0]),
+        last_timestamp=str(raw.index[-1]),
+        timestamp_convention="end of each hour (first row 01:00, last row midnight)",
+        all_steps_one_hour=bool((raw.index[1:] - raw.index[:-1] == pd.Timedelta(hours=1)).all()),
+        missing_values_per_zone=int(raw.isna().sum().max()),
+        any_zero_or_negative_values=bool((raw <= 0).any().any()),
+    )
+
+    # Step 3 first, while the stamps still match the raw file (and config.ERCOT_BAD_HOURS).
+    # intersection(): ignore listed hours that are not in this file (e.g. a shorter test file).
+    bad_hours = pd.DatetimeIndex(config.ERCOT_BAD_HOURS).intersection(raw.index)
+    values_before = {str(t): raw.loc[t].round(0).to_dict() for t in bad_hours}
+    blanked = raw.copy()
+    blanked.loc[bad_hours] = np.nan
+
+    # Step 1: end-stamped -> start-stamped (the value stamped 01:00 covers 00:00-01:00).
+    blanked.index = blanked.index - pd.Timedelta(hours=1)
+
+    # Step 2: start-stamped hours, so day `end` finishes with the row stamped end 23:00.
+    rows_before = len(blanked)
+    hourly = blanked.loc[start: pd.Timestamp(end) + pd.Timedelta(hours=config.HOURS_PER_DAY - 1)]
+    record(
+        "shift_and_filter_dates",
+        "Stamps are moved from the end to the start of each hour (our convention everywhere), and three years are kept: 2017-2018 as history and 2019 as the test year, before COVID and the 2021 winter storm.",
+        start=start,
+        end=end,
+        rows_before=rows_before,
+        rows_after=len(hourly),
+        first_timestamp=str(hourly.index[0]),
+        last_timestamp=str(hourly.index[-1]),
+    )
+
+    # Step 4: fill the blank hours. limit_area="inside" never extrapolates past the ends.
+    blank_times = hourly.index[hourly.isna().any(axis=1)]
+    filled = hourly.interpolate(method="linear", limit_area="inside")
+    dst_times = [t for t in blank_times if t + pd.Timedelta(hours=1) not in bad_hours]
+    record(
+        "fix_dst_spring",
+        "When the clocks jump forward in March one hour does not exist, so the file leaves it empty; we fill it by linear interpolation from the neighbouring hours.",
+        hours_filled=[str(t) for t in dst_times],
+        values_filled=int(len(dst_times) * hourly.shape[1]),
+        autumn_dst="no fix needed: the repeated hour is a single normal value in the file",
+    )
+    record(
+        "fix_bad_hours",
+        "In one hour the load is misallocated between zones (one zone nearly doubles while the others dip and the total stays smooth); that hour is replaced in every zone by linear interpolation.",
+        raw_end_stamps=[str(t) for t in bad_hours],
+        raw_values_mw=values_before,
+        values_replaced=int(len(bad_hours) * hourly.shape[1]),
+    )
+    record(
+        "units",
+        "Values are average MW over one hour, which equals MWh for that hour, so they can be summed over time without conversion.",
+        missing_values_left=int(filled.isna().sum().sum()),
+    )
+    return filled
+
+
+def load_hourly() -> pd.DataFrame:
+    """
+    Load and clean the dataset named by config.DATASET and return it as an hourly table.
+
+    This is the only place that chooses between datasets. To add one, write a
+    load_<name>_raw() that returns the same kind of table and add a branch here.
+
+    Returns:
+        DataFrame, index = start of each hour, one column per series, values
+        in a unit that can be summed (kWh, vehicles, MWh).
+    """
+    if config.DATASET == "uci_electricity":
+        readings = load_uci_raw(config.RAW_FILE, config.DATA_START, config.DATA_END)
+        return to_hourly(readings)  # the UCI file is 15-minute data
+    if config.DATASET == "m_dense":
+        return load_m_dense_raw(config.RAW_FILE, config.DATA_START, config.DATA_END)
+    if config.DATASET == "ercot":
+        return load_ercot_raw(config.RAW_FILE, config.DATA_START, config.DATA_END)
+    raise ValueError(f"no loader for dataset {config.DATASET!r}")
+
+
+# ---------------------------------------------------------------------------
 # Steps 5-8: generic for any dataset
 # ---------------------------------------------------------------------------
 
@@ -444,24 +682,25 @@ def to_weekly(daily: pd.DataFrame) -> pd.DataFrame:
     return weekly.loc[days_in_week == config.DAYS_PER_WEEK]
 
 
-def filter_clients(readings: pd.DataFrame, max_zero_day_fraction: float) -> tuple[pd.DataFrame, pd.Series]:
+def filter_clients(hourly: pd.DataFrame, max_zero_day_fraction: float) -> tuple[pd.DataFrame, pd.Series]:
     """
-    Drop clients whose daily total is exactly zero on too many days.
+    Drop clients (series) whose daily total is exactly zero on too many days.
 
-    A zero day means no consumption at all, which in this data signals a
+    A zero day means no consumption at all, which in the UCI data signals a
     client that had not started yet, had left, or had a meter fault.
+    M_DENSE and ERCOT have no zero days, so nothing is dropped there.
 
     Args:
-        readings: 15-minute DataFrame (kWh).
-        max_zero_day_fraction: keep clients with at most this fraction of zero days.
+        hourly: hourly DataFrame, one column per series.
+        max_zero_day_fraction: keep series with at most this fraction of zero days.
 
     Returns:
-        (kept readings, zero-day fraction of every client before filtering)
+        (kept hourly table, zero-day fraction of every series before filtering)
     """
-    daily = to_daily(to_hourly(readings))
+    daily = to_daily(hourly)
     zero_fraction = (daily == 0).mean()
     keep = zero_fraction[zero_fraction <= max_zero_day_fraction].index
-    return readings[keep], zero_fraction
+    return hourly[keep], zero_fraction
 
 
 def check_coherence(hourly: pd.DataFrame, daily: pd.DataFrame, weekly: pd.DataFrame) -> dict:
@@ -493,43 +732,45 @@ def check_coherence(hourly: pd.DataFrame, daily: pd.DataFrame, weekly: pd.DataFr
 
 def main() -> None:
     """Run the whole preprocessing pipeline and save tables and log."""
-    readings = load_uci_raw(config.RAW_FILE, config.DATA_START, config.DATA_END)
+    # --- Steps 1-4: dataset-specific loading and cleaning -> hourly table ----
+    hourly = load_hourly()
 
     # --- Step 5: choose clients --------------------------------------------
-    clients_before = readings.shape[1]
-    readings, zero_fraction = filter_clients(readings, config.MAX_ZERO_DAY_FRACTION)
-    dropped = sorted(set(zero_fraction.index) - set(readings.columns))
+    clients_before = hourly.shape[1]
+    hourly, zero_fraction = filter_clients(hourly, config.MAX_ZERO_DAY_FRACTION)
+    dropped = sorted(set(zero_fraction.index) - set(hourly.columns))
     record(
         "filter_clients",
         "Clients whose daily total is zero on more than 1% of days are dropped, because zero days signal a client that had not started, had left, or had a faulty meter.",
         max_zero_day_fraction=config.MAX_ZERO_DAY_FRACTION,
         clients_before=clients_before,
-        clients_after=readings.shape[1],
+        clients_after=hourly.shape[1],
         clients_with_no_zero_days=int((zero_fraction == 0).sum()),
         dropped_clients=dropped,
     )
 
     if config.N_CLIENTS is not None:
         rng = np.random.default_rng(config.RANDOM_SEED)
-        chosen = sorted(rng.choice(readings.columns, size=config.N_CLIENTS, replace=False))
-        readings = readings[chosen]
+        chosen = sorted(rng.choice(hourly.columns, size=config.N_CLIENTS, replace=False))
+        hourly = hourly[chosen]
     record(
         "select_clients",
         "All clients that pass the zero-day filter are used, to make results less sensitive to a few unusual clients."
         if config.N_CLIENTS is None else
         f"A random sample of {config.N_CLIENTS} clients is used (seed {config.RANDOM_SEED}).",
         n_clients_setting=config.N_CLIENTS,
-        clients_used=readings.shape[1],
-        client_ids=list(readings.columns),
+        clients_used=hourly.shape[1],
+        client_ids=list(hourly.columns),
     )
 
     # --- Step 6: aggregate -------------------------------------------------
-    hourly = to_hourly(readings)
     daily = to_daily(hourly)
     weekly = to_weekly(daily)
     record(
         "aggregate",
-        "Totals are formed by summing energy: hourly = 4 quarter-hours, daily = 24 hours, weekly = 7 days (Monday to Sunday, labelled by the Monday).",
+        "Totals are formed by summing energy: hourly = 4 quarter-hours, daily = 24 hours, weekly = 7 days (Monday to Sunday, labelled by the Monday)."
+        if config.DATASET == "uci_electricity" else
+        "Totals are formed by summing: daily = 24 hours, weekly = 7 days (Monday to Sunday, labelled by the Monday). The data is already hourly.",
         hourly_rows=len(hourly),
         hourly_range=f"{hourly.index[0]} .. {hourly.index[-1]}",
         daily_rows=len(daily),
