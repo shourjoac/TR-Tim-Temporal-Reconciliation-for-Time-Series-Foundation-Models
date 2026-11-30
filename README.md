@@ -84,19 +84,39 @@ All commands run from the project root. All settings are in `src/config.py`.
 | 4 | `.venv/bin/python src/forecast.py` | **~45 min on one A5000** | TimesFM-3 base forecasts: 316 clients × 51 origins × 3 levels |
 | 5 | `.venv/bin/python src/run_experiments.py` | ~1 min, CPU | reconciliation + all metrics and tables |
 | 6 | open `notebooks/01_explore_data.ipynb`, `notebooks/02_results.ipynb` | – | data exploration; results tables and figures |
-| 7 | `.venv/bin/python src/experiment3_patterns.py` | ~1 min, CPU | Experiment 3: when reconciliation helps, for every dataset whose `forecasts.parquet` exists (writes `outputs/experiment3/`, D14) |
+| 7 | `.venv/bin/python src/experiment3_patterns.py` | ~1 min, CPU | Experiment 3, exploratory: which series and weeks gain from reconciliation |
+| 8 | `.venv/bin/python report/make_figures.py` | ~1 min, CPU | figures and Section 6.3 numbers of the report (needs steps 1, 4, 5 for all three datasets) |
 
 Notes:
 - **Other datasets:** every command above works on UCI by default. Put `TRTIM_DATASET=m_dense` or `TRTIM_DATASET=ercot`
   in front to run it on another dataset, e.g. `TRTIM_DATASET=m_dense .venv/bin/python src/preprocess.py`.
   Each dataset reads and writes its own folders (`data/processed/<DATASET>/`, `outputs/<DATASET>/`).
-  M_DENSE and ERCOT have been run in full (19 sensors and 8 zones, 52 origins each); their forecasting takes only a few minutes.
+  All three datasets have been run in full; their tables are in `outputs/<DATASET>/tables/`.
+  On a laptop CPU the forecasting step takes about 7 minutes for M_DENSE and 4 minutes for ERCOT.
 - **GPU choice:** `forecast.py` uses the GPU with the most free memory (it needs about 3 GB). To force one: `CUDA_VISIBLE_DEVICES=3 .venv/bin/python src/forecast.py`. Without a GPU it runs on CPU (much slower for the full run).
 - **Long runs:** use `nohup .venv/bin/python src/forecast.py > outputs/uci_electricity/forecast_run.log 2>&1 &`. Progress is saved after every origin. If the run stops, just start it again and it skips the origins that are already done.
 - **Debug mode** is switched on with the environment variable `TRTIM_DEBUG=1` (works for `forecast.py`, `run_experiments.py` and `02_results.ipynb`).
   Debug outputs go to `outputs/uci_electricity/debug/`, so they never mix with the full run.
 - Run notebooks with the project environment, e.g. `.venv/bin/jupyter lab`, or non-interactively:
   `cd notebooks && ../.venv/bin/jupyter nbconvert --to notebook --execute --inplace 02_results.ipynb`.
+
+### Experiment 3 and the report figures
+
+Two scripts analyse *when* reconciliation helps. Both only read saved outputs; neither runs the model.
+
+| Script | Role | "Change of a week" is measured against | Writes |
+|---|---|---|---|
+| `src/experiment3_patterns.py` | first, exploratory pass: series features, gap size, error direction, unusual weeks | the mean of the previous **4 weeks** | `outputs/experiment3/` |
+| `report/make_figures.py` | everything the report uses: Figures 1-4, Table 6 and the numbers quoted in Section 6.3 | the **previous week** | `report/figures/` |
+
+Because the two scripts use a different reference, their case counts differ (e.g. UCI weeks with a drop of more than 10%: 1,244 vs 815). The report uses the previous-week definition throughout, so **`report/make_figures.py` is the script to run to reproduce the report**:
+
+- `report/figures/fig_data.pdf`, `fig_change.pdf`, `fig_mase.pdf`, `fig_weeks.pdf`: Figures 1-4.
+- `report/figures/change_buckets.csv`: Table 6 (and the bars of Figure 2).
+- `report/figures/per_week.csv`: one row per test week (weekly MASE before and after WLS, actual and predicted change); behind Figure 4 and the weeks named in Section 6.3.
+- `report/figures/report_numbers.txt`: share of the gain explained by week vs. series, share held by the 8 best weeks, share of series that WLS improves.
+
+It needs `outputs/<DATASET>/forecasts.parquet` for all three datasets. That file is git-ignored (about 100 MB for UCI), so run steps 1, 4 and 5 for each dataset first.
 
 ## 4. Experimental set-up (summary)
 
@@ -134,8 +154,13 @@ tr-tim/
 │   ├── forecast.py         TimesFM-3 -> working table of base forecasts
 │   ├── reconcile.py        bottom-up, OLS, structural WLS
 │   ├── metrics.py          gap %, MAE, MASE
-│   └── run_experiments.py  reconciliation + metrics -> tables
-├── tests/test_reconcile.py
+│   ├── run_experiments.py  reconciliation + metrics -> tables
+│   └── experiment3_patterns.py  Experiment 3, exploratory pattern analysis
+├── report/
+│   ├── main.tex            the project report (ICML 2021 format)
+│   ├── make_figures.py     figures and Section 6.3 numbers of the report
+│   └── figures/            Figures 1-4 (PDF), change_buckets.csv, per_week.csv, report_numbers.txt
+├── tests/test_reconcile.py, tests/test_preprocess.py
 ├── notebooks/01_explore_data.ipynb, 02_results.ipynb
 ├── data/                   (git-ignored)
 │   ├── raw/LD2011_2014.txt, raw/m_dense/M_DENSE_1H.parquet, raw/ercot/ercot_1H.parquet

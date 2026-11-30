@@ -1,0 +1,401 @@
+% TR-Tim project report, ICML format.
+% Put this file and the figures/ folder into the ICML Overleaf template from Canvas.
+% Uses the ICML 2021 template linked from Canvas (needs icml2021.sty in the project).
+\documentclass{article}
+
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{hyperref}
+\usepackage[accepted]{icml2021}
+\def\UrlBreaks{\do\/\do-}  % let the long repository URL break across lines
+
+\icmltitlerunning{TR-Tim: Temporal Reconciliation for Time-Series Foundation Models}
+
+\begin{document}
+
+\twocolumn[
+\icmltitle{TR-Tim: Temporal Reconciliation for Time-Series Foundation Models}
+
+\begin{icmlauthorlist}
+\icmlauthor{Shourjo Aditya Chaudhuri}{course}
+\icmlauthor{Sol Lim}{course}
+\icmlauthor{Chia-Yen Tsou}{course}
+\icmlauthor{Yifan Shi}{course}
+\end{icmlauthorlist}
+
+\icmlaffiliation{course}{Applied Machine Learning, Fall 2026}
+
+\icmlkeywords{time-series foundation models, forecast reconciliation, temporal hierarchies}
+
+\vskip 0.3in
+]
+
+\printAffiliationsAndNotice{}
+
+\begin{abstract}
+Time-series foundation models can forecast a series at any resolution without training, but forecasts made separately at different resolutions do not add up. We study this problem for zero-shot TimesFM-3 forecasts at hourly, daily, and weekly resolution on three datasets that the model did not see during pretraining: electricity use of 316 clients, traffic at 19 road sensors, and load in 8 regions of the Texas grid. The hourly forecasts for a week differ from the weekly forecast by 1.5--2.4\% in the median. We then make the forecasts consistent with three reconciliation methods that need no model retraining. The structural weighted least squares method lowers the weekly error (MASE) by 8--11\% and the daily error by 1--3\% on all three datasets, and leaves the hourly error unchanged.
+
+The gain depends on the week rather than on the series. The weekly forecast tends to stay close to the level of the previous week, so it misses weeks in which the level changes sharply, while the hourly forecasts follow part of that change. Reconciliation passes this information up to the weekly forecast. Since reconciliation takes seconds, we recommend it whenever daily or weekly totals are needed from a foundation model.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Forecasts of the same quantity are often needed at several time resolutions. A grid operator schedules generators from hourly load forecasts, buys fuel from daily forecasts, and plans maintenance from weekly ones. These forecasts describe the same future, so the 168 hourly values of a week should add up to the weekly value. Decisions made at different resolutions conflict when they do not.
+
+Time-series foundation models make it easy to produce forecasts at every resolution. Models such as TimesFM \citep{das2024timesfm} and Chronos \citep{ansari2024chronos} are pretrained on large collections of time series and forecast a new series zero-shot, that is, without any training on it. A user can therefore pass the hourly, the daily, and the weekly version of a series to the same model and obtain three forecasts in minutes.
+
+Nothing ties these three forecasts together, however. The model sees each resolution as a separate series, so the hourly forecasts for a week generally do not sum to the weekly forecast. This mismatch is called temporal incoherence. It is a practical problem, because a user holding two different numbers for the same week has to decide which one to trust.
+
+Forecast reconciliation is the standard remedy in classical forecasting. It adjusts the forecasts after they are made so that they add up, and it often improves accuracy as a side effect because it combines information from all resolutions \citep{athanasopoulos2017temporal}. Reconciliation has been studied mainly with statistical models such as exponential smoothing and ARIMA. Whether it also helps a foundation model is less clear: one large model produces all the forecasts, so the errors at different resolutions may be too similar for their combination to add anything.
+
+This project tests reconciliation on zero-shot forecasts from TimesFM-3 \citep{timesfm3}, the most recent TimesFM model at the time of writing. We ask three questions:
+\begin{enumerate}
+\setlength{\itemsep}{1pt}
+\item How incoherent are zero-shot TimesFM-3 forecasts across hourly, daily, and weekly resolution?
+\item Does reconciliation improve accuracy over the original forecasts?
+\item When does reconciliation help?
+\end{enumerate}
+
+Our approach is to run the model once and do everything else as post-processing. We forecast one week ahead at the three resolutions for every week of a test year, measure the mismatch, apply three reconciliation methods, and compare errors before and after. We use three datasets from two domains that were held out of the pretraining data of TimesFM-3, so that all forecasts are zero-shot.
+
+Our contribution is an answer to each question on data the model has not seen. The forecasts disagree by a few percent. Structural weighted least squares reconciliation improves weekly and daily accuracy on all three datasets at no cost to hourly accuracy. The gain comes from weeks in which the level of the series shifts, which the weekly forecast follows less well than the hourly forecasts do.
+
+\section{Background and Related Work}
+\label{sec:background}
+
+\textbf{Temporal hierarchies.} A temporal hierarchy describes one series at several resolutions. In our case a week consists of 168 hourly values, 7 daily totals, and 1 weekly total, which gives $n = 176$ values. All of them are determined by the 168 hourly values $\mathbf{b}$ through $\mathbf{y} = \mathbf{S}\mathbf{b}$, where the $176 \times 168$ summing matrix $\mathbf{S}$ contains an identity block for the hours, seven rows that sum the hours of each day, and one row of ones for the week. A set of forecasts is coherent if it can be written in this form \citep{athanasopoulos2017temporal}.
+
+\textbf{Reconciliation.} Reconciliation maps the 176 base forecasts $\hat{\mathbf{y}}$ to the nearest coherent set,
+\begin{equation}
+\tilde{\mathbf{y}} = \mathbf{S}\,(\mathbf{S}^\top \mathbf{W}^{-1} \mathbf{S})^{-1} \mathbf{S}^\top \mathbf{W}^{-1}\, \hat{\mathbf{y}},
+\label{eq:recon}
+\end{equation}
+where the diagonal matrix $\mathbf{W}$ sets how much each forecast may be changed \citep{hyndman2011optimal}. With $\mathbf{W} = \mathbf{I}$ this is ordinary least squares (OLS). Structural weighted least squares (WLS) sets each weight to the number of hours the forecast covers (1, 24, or 168), which reflects that the error of a total grows with the number of terms in it \citep{athanasopoulos2017temporal}. The simplest method, bottom-up, ignores the daily and weekly forecasts and sums the hourly ones; it has been reported to be a strong baseline in temporal hierarchies \citep{neubauer2024bottomup}. MinT \citep{wickramasuriya2019mint} replaces $\mathbf{W}$ with an estimate of the forecast error covariance.
+
+\textbf{Foundation models.} TimesFM is a decoder-only transformer pretrained on a large corpus of real and synthetic series \citep{das2024timesfm}. Benchmarks such as GIFT-Eval \citep{aksu2024gifteval} and fev-bench \citep{shchur2025fev} evaluate such models one resolution at a time, and so do not measure whether forecasts at different resolutions agree. We are not aware of a study that reconciles TimesFM-3 forecasts across temporal resolutions.
+
+\section{Data}
+\label{sec:data}
+
+We use three public datasets of hourly series with strong daily and weekly patterns (Table~\ref{tab:data}, Figure~\ref{fig:data}). \textbf{UCI} contains the electricity use of individual clients in Portugal \citep{trindade2015uci}. \textbf{M-DENSE} contains vehicle counts at road sensors in Madrid, and \textbf{ERCOT} contains the electricity load of the eight weather zones of the Texas grid; we took both from the fev-bench collection \citep{shchur2025fev}. The three datasets differ in scale and in how regular they are: a single client or road sensor is far noisier than a region with millions of customers.
+
+All three datasets were held out of the pretraining data of TimesFM-3, which is what makes our forecasts zero-shot. According to the model card, TimesFM-3 was pretrained on the GIFT-Eval pretraining corpus without the datasets that overlap with fev-bench, together with web traffic, search trends, and synthetic series \citep{timesfm3}. UCI belongs to the test portion of GIFT-Eval, and M-DENSE and ERCOT belong to fev-bench. We could not use several otherwise suitable datasets, such as Australian electricity demand, because they are part of the pretraining corpus.
+
+\begin{table}[t]
+\caption{Datasets after preprocessing. History is the data available before the first test week.}
+\label{tab:data}
+\vskip 0.1in
+\centering
+\small
+\begin{tabular}{lrrr}
+\toprule
+ & UCI & M-DENSE & ERCOT \\
+\midrule
+Domain & electricity & traffic & electricity \\
+Series & 316 & 19 & 8 \\
+History (years) & 2 & 1 & 2 \\
+Test year & 2014 & 2019 & 2019 \\
+Test weeks & 51 & 52 & 52 \\
+\bottomrule
+\end{tabular}
+\vskip -0.1in
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_data.pdf}
+\vskip -0.1in
+\caption{Two weeks of hourly data for one series from each dataset. All three have daily and weekly cycles, but a single client (left) and a single road sensor (middle) are much less smooth than a grid region (right).}
+\label{fig:data}
+\end{figure*}
+
+\section{Preprocessing and Exploration}
+\label{sec:prep}
+
+Preprocessing has two goals: clean hourly series, and daily and weekly series that add up exactly. We obtain the daily and weekly series by summing the hourly values, with weeks running from Monday to Sunday. We sum rather than average because the quantities are totals (energy and vehicle counts), and a sum keeps the hierarchy of Section~\ref{sec:background} exact. Because all three resolutions come from the same hourly data, the actual values are coherent by construction and any mismatch in the forecasts is due to the model.
+
+Each dataset needed a different cleaning step, which we found by inspecting the raw series. In UCI, clients that joined late have long runs of zeros, so we dropped the year 2011 and the 54 clients that still had zero-use days afterwards; we also repaired the two daylight-saving hours per year. In M-DENSE, 11 of the 30 sensors contain stretches of a day or more in which the same non-zero count repeats, which indicates an outage that was filled in with the last reading, and we removed these sensors. In ERCOT we replaced one corrupted hour by interpolation and kept the three years before 2020. Appendix~\ref{app:prep} gives the details.
+
+\section{Modeling}
+\label{sec:model}
+
+\textbf{Forecasting model.} We use TimesFM-3 as released, without fine-tuning and without covariates, and take its median forecast as the point forecast. Each series is forecast on its own at each resolution. The model accepts up to 15{,}360 past values, so the daily and weekly forecasts see the full history, while the hourly forecast sees at most the most recent 21 months.
+
+\textbf{Evaluation design.} We use a rolling-origin evaluation over one test year. On every Monday of the test year we forecast the coming week at each resolution: 168 hourly values, 7 daily values, and 1 weekly value. The model receives only data from before that Monday, and earlier test weeks become part of the history for later ones. This gives 51 or 52 forecast weeks per series that cover all seasons. There is no parameter tuning anywhere in the pipeline, so we do not need a validation set and overfitting is not a concern.
+
+\textbf{Reconciliation methods.} We apply bottom-up, OLS, and structural WLS (Section~\ref{sec:background}) to the 176 forecasts of each series and week. These three need nothing beyond the forecasts themselves. We left out MinT, which we had listed in our proposal, because it needs an estimate of the forecast error covariance, and obtaining one would require many additional model runs on past data. Structural WLS can be seen as the version of MinT that replaces the estimated covariance with a fixed one.
+
+\textbf{Metrics.} We measure incoherence by the gap between two resolutions, defined as the absolute difference between the summed lower-level forecasts and the upper-level forecast, in percent of the latter. We measure accuracy by the mean absolute scaled error (MASE) \citep{hyndman2006mase}: the mean absolute error divided by that of a naive forecast which repeats the value from one week earlier, computed on the data before the test year. A MASE below 1 means the forecast beats this naive forecast. We compute MASE per series and resolution and average over series, so that large and small series count equally.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{How incoherent are the base forecasts?}
+
+The base forecasts disagree by a few percent. Table~\ref{tab:gap} shows that the summed hourly forecasts differ from the weekly forecast by 1.5\% to 2.4\% in the median, and the other two pairs of resolutions show gaps of similar size. The gaps are larger for the two datasets with fewer series. The distribution has a long tail: mean gaps are 1.3 to 1.8 times the medians (Appendix~\ref{app:tables}), so in some weeks the two forecasts are far apart. After reconciliation all gaps are zero by construction.
+
+\begin{table}[t]
+\caption{Median gap (\%) between base forecasts at two resolutions.}
+\label{tab:gap}
+\vskip 0.1in
+\centering
+\small
+\begin{tabular}{lrrr}
+\toprule
+ & UCI & M-DENSE & ERCOT \\
+\midrule
+Hourly vs.\ daily & 1.2 & 2.4 & 2.3 \\
+Hourly vs.\ weekly & 1.5 & 2.4 & 2.1 \\
+Daily vs.\ weekly & 1.2 & 1.3 & 1.9 \\
+\bottomrule
+\end{tabular}
+\vskip -0.1in
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_change.pdf}
+\vskip -0.1in
+\caption{How the two base forecasts react when the weekly level changes. Series-weeks are grouped by the actual change of the target week relative to the week before; bars show the median actual change and the median change implied by the weekly forecast and by the sum of the hourly forecasts. Both forecasts under-react, and in sharp drops on UCI and M-DENSE the hourly forecasts follow two to three times as much of the change as the weekly forecast.}
+\label{fig:change}
+\end{figure*}
+
+\subsection{Does reconciliation improve accuracy?}
+
+Structural WLS improves the weekly and daily forecasts on all three datasets and leaves the hourly forecasts as they were (Table~\ref{tab:mase}, Figure~\ref{fig:mase}). Weekly MASE falls by 8\% on UCI and by 11\% on M-DENSE and ERCOT. Daily MASE falls by 1--3\%. Hourly MASE changes by 1\% or less. The weekly improvement is broad: WLS lowers the weekly MASE of 91\% of the UCI clients, 17 of the 19 M-DENSE sensors, and all 8 ERCOT zones.
+
+The improvement is largest where the base forecast is weakest. Relative to its naive baseline, the base weekly forecast is the least accurate of the three resolutions on every dataset, with a MASE of 0.77--0.95 against about 0.75 for hourly. The weekly model sees only 50 to 150 past values, while the hourly model sees thousands, so reconciliation moves information from the better-informed level to the weaker one.
+
+The two simpler methods are less reliable. Bottom-up improves weekly accuracy everywhere and matches WLS on ERCOT, but it makes the daily forecasts worse on M-DENSE, where the base daily forecast is better than the summed hourly forecasts. OLS is the weakest method: it raises hourly error by 3--5\% on all datasets. OLS treats a unit of error in a weekly total the same as a unit of error in a single hour, so it pushes weekly-scale discrepancies into the hourly values, which are two orders of magnitude smaller. The structural weights of WLS prevent this.
+
+Reconciliation costs almost nothing. Reconciling all UCI forecasts takes a few seconds on a laptop, against 46 minutes of forecasting on a GPU.
+
+\begin{table}[t]
+\caption{MASE of the base forecasts and the three reconciliation methods (lower is better). Best value per row in bold. Bottom-up leaves hourly forecasts unchanged by definition.}
+\label{tab:mase}
+\vskip 0.1in
+\centering
+\small
+\begin{tabular}{llrrrr}
+\toprule
+ & & Base & BU & OLS & WLS \\
+\midrule
+UCI & hourly & \textbf{0.75} & \textbf{0.75} & 0.77 & \textbf{0.75} \\
+ & daily & 0.73 & 0.73 & 0.76 & \textbf{0.72} \\
+ & weekly & 0.89 & 0.85 & 0.88 & \textbf{0.83} \\
+\midrule
+M-DENSE & hourly & \textbf{0.73} & \textbf{0.73} & 0.77 & 0.74 \\
+ & daily & 0.70 & 0.73 & 0.74 & \textbf{0.69} \\
+ & weekly & 0.77 & 0.75 & 0.75 & \textbf{0.68} \\
+\midrule
+ERCOT & hourly & \textbf{0.75} & \textbf{0.75} & 0.78 & \textbf{0.75} \\
+ & daily & 0.75 & \textbf{0.73} & 0.77 & \textbf{0.73} \\
+ & weekly & 0.95 & \textbf{0.84} & 0.93 & \textbf{0.84} \\
+\bottomrule
+\end{tabular}
+\vskip -0.1in
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_mase.pdf}
+\vskip -0.1in
+\caption{Weekly MASE by method. WLS is the best or tied for best on every dataset.}
+\label{fig:mase}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_weeks.pdf}
+\vskip -0.1in
+\caption{Weekly MASE of each test week, averaged over series, before and after WLS reconciliation. The error is concentrated in a few weeks, and WLS helps most in those weeks: around Easter and Christmas on M-DENSE, and in March, August, and September on ERCOT.}
+\label{fig:weeks}
+\end{figure*}
+
+\subsection{When does reconciliation help?}
+
+The gain depends on the week, not on the series. We looked for properties of a series that predict how much WLS improves its weekly forecast, such as its size, noise level, or seasonality, and found no consistent relation across datasets. The week matters much more (Figure~\ref{fig:weeks}). On M-DENSE and ERCOT the eight best weeks of the year account for about 70\% of the total weekly gain, and the choice of week explains 25\% and 50\% of the variation in the gain, against 1--2\% for the choice of series. On UCI the gain is spread more evenly, because the 316 clients do not all have their unusual weeks at the same time.
+
+The weeks that benefit are those in which the level of the series shifts. Figure~\ref{fig:change} groups all series-weeks by how much the target week actually changed relative to the week before. The weekly forecast stays close to the previous week: when the actual total drops by more than 10\%, it predicts a median drop of only 2--3\% on UCI and M-DENSE. The summed hourly forecasts predict a drop of 5\% and 8\%, two to three times as much. Reconciliation moves the weekly forecast toward the hourly sum, and in these weeks the weekly MASE falls from 2.2 to 1.9 on UCI and from 2.1 to 1.7 on M-DENSE. In stable weeks, where both forecasts are already accurate, it changes by 0.02 or less on these two datasets.
+
+What causes the shift differs between datasets. On M-DENSE the sharp drops are holiday and vacation weeks, namely Easter, the August vacation period, and Christmas, when traffic falls by 10--30\%; weeks with a drop of more than 3\% hold 89\% of the gain. On UCI the same mechanism is visible, but drops occur at different times for different clients. ERCOT behaves differently: in sharp drops the two forecasts agree, and many of the largest gains come from weeks in August and September in which load stayed high while the weekly forecast predicted a decline of 6--8\%. In all three cases the weekly forecast, with few past values to learn from, misjudges where the level is going, and the hourly forecasts carry a better signal.
+
+Reconciliation does not fix every unusual week. When the level rises sharply, neither forecast anticipates it and the gain is small. A sharp change that no resolution predicts cannot be recovered by combining them.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+Zero-shot TimesFM-3 forecasts at hourly, daily, and weekly resolution disagree by a few percent, and reconciling them with structural WLS improves accuracy where it matters. On three held-out datasets from two domains, weekly MASE fell by 8--11\% and daily MASE by 1--3\%, with no loss at the hourly level and at negligible computational cost. The practical advice is simple: a user who needs weekly or daily totals from a foundation model should also forecast at the hourly level and reconcile with WLS, and should not use OLS.
+
+The main lesson for us was that the gain has a specific source. We expected reconciliation to average out noise evenly. Instead, most of the improvement came from a small number of weeks in which the level shifted and the weekly forecast, which has little history to work with, did not follow. A second lesson was how much care zero-shot evaluation requires: several datasets we first considered turned out to be part of the pretraining corpus, and two of the three datasets we used had data-quality problems that summary statistics did not show.
+
+Our study has several limitations. We tested one model, one forecast horizon of one week, and one test year per dataset, and two of the datasets have fewer than 20 series. We did not run significance tests, and the analysis of when reconciliation helps is descriptive. We rely on the TimesFM-3 model card for the claim that the datasets were held out. We did not include MinT.
+
+Three extensions follow directly. The first is MinT or a simpler variance-based weighting, which could put more weight on whichever resolution has been more accurate for a given series. The second is to give the model calendar information such as public holidays, which TimesFM-3 supports through covariates and which targets the weeks where the weekly forecast fails. The third is to repeat the study with other foundation models and longer horizons, to see whether the under-reaction of low-resolution forecasts is specific to TimesFM-3.
+
+\section*{Code Availability and Reuse}
+
+Code, result tables, and instructions for reproducing every number in this report are at \url{https://github.com/shourjoac/TR-Tim-Temporal-Reconciliation-for-Time-Series-Foundation-Models}. We used the pretrained TimesFM-3 model and its official inference library without modification \citep{timesfm3}; the datasets come from the UCI repository and the fev-bench collection. The reconciliation methods follow the formulas of \citet{athanasopoulos2017temporal} and were implemented by us in NumPy; we did not use an existing reconciliation library.
+
+\textbf{Use of LLM tools.} Most of the code was written with an LLM coding assistant (Claude Code) from specifications that we wrote. The team chose the research questions, the datasets, the evaluation design, and the reconciliation methods, decided how to clean each dataset after inspecting the data, and interpreted the results. We checked the generated code with unit tests on synthetic data, with an independent re-implementation of the reconciliation step, and by re-running the UCI experiment on a second machine, which reproduced the reported tables.
+
+\begin{thebibliography}{10}
+
+\bibitem[Aksu et~al.(2024)]{aksu2024gifteval}
+Aksu, T., Woo, G., Liu, J., Liu, X., Liu, C., Savarese, S., Xiong, C., and Sahoo, D.
+\newblock {GIFT-Eval}: A benchmark for general time series forecasting model evaluation.
+\newblock \emph{arXiv preprint arXiv:2410.10393}, 2024.
+
+\bibitem[Ansari et~al.(2024)]{ansari2024chronos}
+Ansari, A.~F., Stella, L., Turkmen, C., et~al.
+\newblock Chronos: Learning the language of time series.
+\newblock \emph{Transactions on Machine Learning Research}, 2024.
+
+\bibitem[Athanasopoulos et~al.(2017)]{athanasopoulos2017temporal}
+Athanasopoulos, G., Hyndman, R.~J., Kourentzes, N., and Petropoulos, F.
+\newblock Forecasting with temporal hierarchies.
+\newblock \emph{European Journal of Operational Research}, 262(1):60--74, 2017.
+
+\bibitem[Das et~al.(2024)]{das2024timesfm}
+Das, A., Kong, W., Sen, R., and Zhou, Y.
+\newblock A decoder-only foundation model for time-series forecasting.
+\newblock In \emph{International Conference on Machine Learning}, 2024.
+
+\bibitem[Hyndman \& Koehler(2006)]{hyndman2006mase}
+Hyndman, R.~J. and Koehler, A.~B.
+\newblock Another look at measures of forecast accuracy.
+\newblock \emph{International Journal of Forecasting}, 22(4):679--688, 2006.
+
+\bibitem[Hyndman et~al.(2011)]{hyndman2011optimal}
+Hyndman, R.~J., Ahmed, R.~A., Athanasopoulos, G., and Shang, H.~L.
+\newblock Optimal combination forecasts for hierarchical time series.
+\newblock \emph{Computational Statistics \& Data Analysis}, 55(9):2579--2589, 2011.
+
+\bibitem[Jain \& Sen(2026)]{timesfm3}
+Jain, A. and Sen, R.
+\newblock {TimesFM-3}: A zero-shot foundation model for multivariate forecasting.
+\newblock Google Research Blog, August 2026. Model card: \url{https://huggingface.co/google/timesfm-3.0-pytorch}.
+
+\bibitem[Neubauer \& Filzmoser(2024)]{neubauer2024bottomup}
+Neubauer, L. and Filzmoser, P.
+\newblock Rediscovering bottom-up: Effective forecasting in temporal hierarchies.
+\newblock \emph{arXiv preprint arXiv:2407.02367}, 2024.
+
+\bibitem[Shchur et~al.(2025)]{shchur2025fev}
+Shchur, O., Ansari, A.~F., Turkmen, C., et~al.
+\newblock fev-bench: A realistic benchmark for time series forecasting.
+\newblock \emph{arXiv preprint arXiv:2509.26468}, 2025.
+
+\bibitem[Trindade(2015)]{trindade2015uci}
+Trindade, A.
+\newblock {ElectricityLoadDiagrams20112014}.
+\newblock UCI Machine Learning Repository, 2015. \url{https://doi.org/10.24432/C58C86}.
+
+\bibitem[Wickramasuriya et~al.(2019)]{wickramasuriya2019mint}
+Wickramasuriya, S.~L., Athanasopoulos, G., and Hyndman, R.~J.
+\newblock Optimal forecast reconciliation for hierarchical and grouped time series through trace minimization.
+\newblock \emph{Journal of the American Statistical Association}, 114(526):804--819, 2019.
+
+\end{thebibliography}
+
+\newpage
+\appendix
+\onecolumn
+
+\section{Preprocessing Details}
+\label{app:prep}
+
+\textbf{UCI.} The raw file holds the average power (kW) of 370 clients every 15 minutes from 2011 to 2014. We divide by 4 to obtain energy (kWh) and sum to hours. We drop 2011 because many clients joined during that year. On the spring daylight-saving day the file stores zeros between 1 and 2 am, which we replace by linear interpolation; on the autumn day the same hour holds two hours of consumption, which we halve. We then drop clients whose daily total is zero on more than 1\% of days, which leaves 316 clients. The history is 2012--2013 and the 51 test weeks start on the Mondays from 6 January to 22 December 2014.
+
+\textbf{M-DENSE.} The file holds hourly vehicle counts at 30 sensors for 2018 and 2019, with no missing values. We drop every sensor that repeats the same non-zero value for 24 hours or more in a row, since real traffic changes from hour to hour; this removes 11 sensors. The history is 2018 and the 52 test weeks start on the Mondays from 31 December 2018 to 23 December 2019.
+
+\textbf{ERCOT.} The file holds hourly load (MW) for the eight weather zones from 2004 onward. Timestamps mark the end of each hour, so we shift them back by one hour. One hour (15 May 2018, 13:00) is wrong in every zone and is replaced by linear interpolation, as are the hours missing at daylight-saving changes. We keep 2017--2019, which gives the same history length as UCI and avoids the unusual years 2020 and 2021. The test weeks are the same as for M-DENSE.
+
+\section{Additional Tables}
+\label{app:tables}
+
+Table~\ref{tab:gapfull} reports mean and median gaps. Table~\ref{tab:mae} reports the mean absolute error in the original units. Unlike MASE, MAE is dominated by the largest series, which is why the two metrics can rank methods differently on UCI at the daily level. OLS and WLS can produce negative forecasts because we do not clip them: on UCI, 0.14\% of the OLS values and 0.09\% of the WLS values are negative, all for clients with consumption near zero; on the other two datasets there are essentially none.
+
+\begin{table}[h]
+\caption{Gap (\%) between base forecasts at two resolutions: mean / median.}
+\label{tab:gapfull}
+\vskip 0.1in
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+ & UCI & M-DENSE & ERCOT \\
+\midrule
+Hourly vs.\ daily & 2.2 / 1.2 & 4.0 / 2.4 & 3.2 / 2.3 \\
+Hourly vs.\ weekly & 2.6 / 1.5 & 3.9 / 2.4 & 3.0 / 2.1 \\
+Daily vs.\ weekly & 2.2 / 1.2 & 2.4 / 1.3 & 2.4 / 1.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\caption{Mean absolute error in the original units (UCI: kWh, M-DENSE: vehicles, ERCOT: MWh).}
+\label{tab:mae}
+\vskip 0.1in
+\centering
+\small
+\begin{tabular}{llrrrr}
+\toprule
+ & & Base & BU & OLS & WLS \\
+\midrule
+UCI & hourly & 46.9 & 46.9 & 48.7 & 47.1 \\
+ & daily & 817 & 824 & 825 & 799 \\
+ & weekly & 4{,}630 & 4{,}590 & 4{,}530 & 4{,}310 \\
+\midrule
+M-DENSE & hourly & 31.9 & 31.9 & 33.9 & 32.3 \\
+ & daily & 464 & 476 & 496 & 457 \\
+ & weekly & 2{,}600 & 2{,}440 & 2{,}520 & 2{,}260 \\
+\midrule
+ERCOT & hourly & 416 & 416 & 438 & 417 \\
+ & daily & 8{,}920 & 8{,}770 & 9{,}160 & 8{,}690 \\
+ & weekly & 52{,}200 & 46{,}000 & 51{,}200 & 46{,}500 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Results by Size of the Weekly Change}
+\label{app:weeks}
+
+Table~\ref{tab:buckets} gives the numbers behind Figure~\ref{fig:change}.
+
+\begin{table}[h]
+\caption{Weekly results grouped by the actual change of the target week relative to the previous week. Changes are medians in percent; ``Gain share'' is the share of the total WLS gain in weekly MASE that falls into the group.}
+\label{tab:buckets}
+\vskip 0.1in
+\centering
+\small
+\begin{tabular}{llrrrrrrr}
+\toprule
+ & Actual change & Cases & Actual & Weekly fc. & Hourly sum & MASE base & MASE WLS & Gain share \\
+\midrule
+UCI & drop $>$10\% & 815 & $-14$ & $-2$ & $-5$ & 2.23 & 1.94 & 22\% \\
+ & drop 3--10\% & 3{,}155 & $-5$ & $-1$ & $-2$ & 1.08 & 0.99 & 28\% \\
+ & stable $\pm$3\% & 8{,}089 & 0 & 0 & 0 & 0.44 & 0.43 & 11\% \\
+ & rise 3--10\% & 3{,}078 & 5 & 1 & 1 & 1.10 & 1.01 & 26\% \\
+ & rise $>$10\% & 979 & 15 & 2 & 2 & 2.25 & 2.10 & 13\% \\
+\midrule
+M-DENSE & drop $>$10\% & 133 & $-17$ & $-3$ & $-8$ & 2.11 & 1.71 & 61\% \\
+ & drop 3--10\% & 151 & $-5$ & $-2$ & $-5$ & 0.61 & 0.45 & 27\% \\
+ & stable $\pm$3\% & 413 & 0 & 0 & $-1$ & 0.28 & 0.26 & 8\% \\
+ & rise 3--10\% & 155 & 6 & 3 & 2 & 0.58 & 0.54 & 8\% \\
+ & rise $>$10\% & 136 & 19 & 12 & 11 & 1.36 & 1.39 & $-5$\% \\
+\midrule
+ERCOT & drop $>$10\% & 41 & $-15$ & $-7$ & $-7$ & 1.43 & 1.31 & 11\% \\
+ & drop 3--10\% & 82 & $-5$ & $-3$ & $-1$ & 0.79 & 0.69 & 19\% \\
+ & stable $\pm$3\% & 145 & 0 & 0 & $-1$ & 0.70 & 0.57 & 44\% \\
+ & rise 3--10\% & 112 & 6 & 1 & 1 & 0.99 & 0.93 & 17\% \\
+ & rise $>$10\% & 36 & 13 & 3 & 5 & 1.57 & 1.47 & 9\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

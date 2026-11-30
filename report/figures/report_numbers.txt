@@ -1,0 +1,39 @@
+
+== UCI: 316 series, 51 test weeks
+   weekly MASE base 0.895 -> WLS 0.827
+   series where WLS beats base at weekly level: 91%
+   variation in gain explained by week 7%, by series 3%
+   top 8 weeks hold 53% of the gain; 39 of 51 weeks improve
+               cases  actual_change_pct  weekly_forecast_change_pct  hourly_sum_change_pct  mase_base  mase_wls  share_of_gain_pct
+actual_change                                                                                                                     
+drop >10%       815             -14.22                       -2.32                  -4.71       2.23      1.94              22.02
+drop 3-10%     3155              -5.03                       -0.99                  -1.60       1.08      0.99              28.15
+stable ±3%     8089               0.00                       -0.03                  -0.16       0.44      0.43              10.54
+rise 3-10%     3078               4.99                        0.59                   0.93       1.10      1.01              25.92
+rise >10%       979              15.08                        1.88                   1.92       2.25      2.10              13.36
+
+== M-DENSE: 19 series, 52 test weeks
+   weekly MASE base 0.771 -> WLS 0.683
+   series where WLS beats base at weekly level: 89%
+   variation in gain explained by week 25%, by series 2%
+   top 8 weeks hold 68% of the gain; 32 of 52 weeks improve
+               cases  actual_change_pct  weekly_forecast_change_pct  hourly_sum_change_pct  mase_base  mase_wls  share_of_gain_pct
+actual_change                                                                                                                     
+drop >10%       133             -16.62                       -2.69                  -8.25       2.11      1.71              61.18
+drop 3-10%      151              -5.18                       -1.58                  -4.73       0.61      0.45              27.42
+stable ±3%      413               0.05                       -0.17                  -1.06       0.28      0.26               8.20
+rise 3-10%      155               5.58                        2.54                   1.95       0.58      0.54               7.74
+rise >10%       136              18.81                       11.62                  11.49       1.36      1.39              -4.53
+
+== ERCOT: 8 series, 52 test weeks
+   weekly MASE base 0.946 -> WLS 0.842
+   series where WLS beats base at weekly level: 100%
+   variation in gain explained by week 50%, by series 1%
+   top 8 weeks hold 74% of the gain; 35 of 52 weeks improve
+               cases  actual_change_pct  weekly_forecast_change_pct  hourly_sum_change_pct  mase_base  mase_wls  share_of_gain_pct
+actual_change                                                                                                                     
+drop >10%        41             -14.58                       -7.30                  -7.31       1.43      1.31              11.41
+drop 3-10%       82              -5.23                       -3.21                  -1.37       0.79      0.69              19.12
+stable ±3%      145              -0.09                       -0.32                  -0.55       0.70      0.57              44.14
+rise 3-10%      112               5.63                        1.25                   1.45       0.99      0.93              16.77
+rise >10%        36              13.28                        2.50                   4.60       1.57      1.47               8.56
