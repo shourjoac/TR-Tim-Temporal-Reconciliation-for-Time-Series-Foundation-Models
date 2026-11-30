@@ -37,7 +37,7 @@ The TimesFM-3 weights (`google/timesfm-3.0-pytorch`, about 1 GB) are downloaded 
 and cached in `~/.cache/huggingface/`. Note that the TimesFM-3.0 **weights are licensed for non-commercial use only**, which fits a course project.
 
 *Optional (reference only):* the official TimesFM repo is cloned into `external/timesfm` (git-ignored) to read its docs:
-`git clone --depth 1 https://github.com/google-research/timesfm.git external/timesfm`. Its agent skill is copied into `.claude/skills/`.
+`git clone --depth 1 https://github.com/google-research/timesfm.git external/timesfm`.
 
 ## 2. Get the data
 
@@ -116,7 +116,7 @@ Because the two scripts use a different reference, their case counts differ (e.g
 - `report/figures/per_week.csv`: one row per test week (weekly MASE before and after WLS, actual and predicted change); behind Figure 4 and the weeks named in Section 6.3.
 - `report/figures/report_numbers.txt`: share of the gain explained by week vs. series, share held by the 8 best weeks, share of series that WLS improves.
 
-It needs `outputs/<DATASET>/forecasts.parquet` for all three datasets. That file is git-ignored (about 100 MB for UCI), so run steps 1, 4 and 5 for each dataset first.
+It needs `outputs/<DATASET>/forecasts.parquet` for all three datasets. That file is git-ignored (about 160 MB for UCI), so run steps 1, 4 and 5 for each dataset first.
 
 ## 4. Experimental set-up (summary)
 
@@ -147,10 +147,10 @@ All other settings (horizons, model, reconciliation methods, metrics) are the sa
 
 ```
 tr-tim/
-├── README.md, DECISIONS.md, CLAUDE.md (project spec), requirements.txt
+├── README.md, DECISIONS.md, requirements.txt
 ├── src/
 │   ├── config.py           all settings in one place
-│   ├── preprocess.py       raw file -> cleaned tables + log (only load_uci_raw() is dataset-specific)
+│   ├── preprocess.py       raw file -> cleaned tables + log (only the load_<dataset>_raw() functions are dataset-specific)
 │   ├── forecast.py         TimesFM-3 -> working table of base forecasts
 │   ├── reconcile.py        bottom-up, OLS, structural WLS
 │   ├── metrics.py          gap %, MAE, MASE
@@ -167,7 +167,7 @@ tr-tim/
 │   └── processed/uci_electricity/{hourly,daily,weekly}.parquet   index = period start, columns = clients, kWh
 └── outputs/uci_electricity/
     ├── preprocessing_log.json / .md   every cleaning step: what, why and how much it changed
-    ├── forecasts.parquet              the working table (git-ignored, ~100 MB), see below
+    ├── forecasts.parquet              the working table (git-ignored, ~160 MB for UCI), see below
     ├── timing.json                    forecasting time (total, per origin, model load) and reconciliation time
     ├── forecast_run.log               console output of the full forecasting run
     ├── tables/
